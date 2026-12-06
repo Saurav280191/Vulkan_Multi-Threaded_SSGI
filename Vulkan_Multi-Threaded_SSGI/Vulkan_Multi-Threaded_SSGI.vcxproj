@@ -19,6 +19,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
+    <VcpkgTriplet>x64-windows-static-md</VcpkgTriplet>
     <VCProjectVersion>17.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{d6f684bf-fb4a-4f85-8f68-94faa6dc44ff}</ProjectGuid>

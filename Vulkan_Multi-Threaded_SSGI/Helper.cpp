@@ -1,4 +1,5 @@
 #include "Helper.h"
+#include <spdlog/spdlog.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -116,7 +117,7 @@ namespace Helper
             {
                 if (_spvPath.extension() != ".spv")
                 {
-                    std::cout << "Invalid .spv file!" << std::endl;
+                    spdlog::error("Invalid shader file (expected .spv): {}", _spvPath.string());
                 }
 
                 std::ifstream file(_spvPath, std::ios::binary | std::ios::ate);

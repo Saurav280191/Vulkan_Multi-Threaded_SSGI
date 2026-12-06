@@ -6,6 +6,11 @@
 class VulkanContext
 {
 public:
+	VulkanContext() = default;
+	~VulkanContext();
+	VulkanContext(const VulkanContext&) = delete;
+	VulkanContext& operator=(const VulkanContext&) = delete;
+
 	bool Init(Window& _window);
 	void WaitIdle();
 	
@@ -32,6 +37,9 @@ public:
 #pragma endregion
 
 private:
+	bool SetupDebugMessenger();
+
+	// Opens the app's connection to vulkan
 	bool CreateInstance();
 	bool CreateSurface(Window& _window);
 	bool PickPhysicalDevice();
@@ -40,6 +48,31 @@ private:
 	bool CreateRenderPass();
 	
 	uint32_t FindMemoryType(uint32_t _typeFilter, VkMemoryPropertyFlags _properties);
+	
+#pragma region Validation Layer Functions and Variables
+	
+	bool CheckValidationLayerSupport() const;
+	
+	static void PopulateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreateInfoEXT& _createInfo);
+	
+	static VKAPI_ATTR VkBool32 VKAPI_CALL DebugCallback(
+		VkDebugUtilsMessageSeverityFlagBitsEXT _severity,
+		VkDebugUtilsMessageTypeFlagsEXT _type,
+		const VkDebugUtilsMessengerCallbackDataEXT* _pCallbackData,
+		void* _pUserData);
+
+#ifdef NDEBUG
+	static constexpr bool kEnableValidation = false;
+#else
+	static constexpr bool kEnableValidation = true;
+#endif
+	static constexpr const char* kValidationLayerName = "VK_LAYER_KHRONOS_validation";
+
+	bool mValidationEnabled = false;
+	VkDebugUtilsMessengerEXT mDebugMessenger = VK_NULL_HANDLE;
+
+#pragma endregion
+
 	VkInstance mInstance = VK_NULL_HANDLE;
 	VkPhysicalDevice mPhysicalDevice = VK_NULL_HANDLE;
 	VkDevice mDevice = VK_NULL_HANDLE;

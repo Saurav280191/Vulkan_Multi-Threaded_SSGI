@@ -1,4 +1,5 @@
 #include "Window.h"
+#include <spdlog/spdlog.h>
 
 Window::Window(int _width, int _height, const std::string& _title) :
 	mWidth(_width),
@@ -8,12 +9,26 @@ Window::Window(int _width, int _height, const std::string& _title) :
 
 }
 
+Window::~Window()
+{
+	if (mWindowPtr != nullptr)
+	{
+		glfwDestroyWindow(mWindowPtr);
+	}
+	glfwTerminate();
+}
+
 bool Window::Init()
 {
-	glfwInit();
+	if (!glfwInit())
+	{
+		spdlog::error("glfwInit failed.");
+		return false;
+	}
+
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	mWindowPtr = glfwCreateWindow(mWidth, mHeight, mTitle.c_str(), nullptr, nullptr);
-	
+
 	return (mWindowPtr != nullptr);
 }
 

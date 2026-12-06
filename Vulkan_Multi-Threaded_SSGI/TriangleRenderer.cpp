@@ -6,7 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
+#include <spdlog/spdlog.h>
 
 TriangleRenderer::TriangleRenderer(VulkanContext& _context)
     : mContext(_context)
@@ -77,6 +77,16 @@ TriangleRenderer::~TriangleRenderer()
         vkDestroyPipelineLayout(mContext.GetDevice(), mPipelineLayout, nullptr); 
     }
 
+    if (vertModule != VK_NULL_HANDLE)
+    {
+        vkDestroyShaderModule(mContext.GetDevice(), vertModule, nullptr);
+    }
+
+    if (fragModule != VK_NULL_HANDLE)
+    {
+        vkDestroyShaderModule(mContext.GetDevice(), fragModule, nullptr);
+    }
+
     if (mVertexBuffer != VK_NULL_HANDLE)
     {
         vkDestroyBuffer(mContext.GetDevice(), mVertexBuffer, nullptr);
@@ -92,7 +102,9 @@ void TriangleRenderer::Update()
 {
     // Make sure paths are not empty
     if (mVertShaderGlslPath.empty() || mFragShaderGlslPath.empty())
+    {
         return;
+    }
 
     // Check shader timestamps
     if (!CheckShaderTimestamps())
@@ -100,11 +112,11 @@ void TriangleRenderer::Update()
         return;
     }
     
-    std::cout << "[HotReload] Change detected. Compiling shaders...\n";
+    spdlog::info("[HotReload] Change detected. Compiling shaders...");
 
     if (!CompileShaders())
     {
-        std::cerr << "[HotReload] Compile failed. Keeping existing pipeline.\n";
+        spdlog::warn("[HotReload] Compile failed. Keeping existing pipeline.");
         return;
     }
 
@@ -117,7 +129,7 @@ void TriangleRenderer::Update()
     mLastVertTimestamp = std::filesystem::last_write_time(mVertShaderGlslPath, errorCode);
     mLastFragTimestamp = std::filesystem::last_write_time(mFragShaderGlslPath, errorCode);
 
-    std::cout << "[HotReload] Shaders reloaded successfully.\n";
+    spdlog::info("[HotReload] Shaders reloaded successfully.");
 }
 
 void TriangleRenderer::DrawFrame()
@@ -354,6 +366,7 @@ bool TriangleRenderer::CreateCommandPool()
 {
     VkCommandPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     poolInfo.queueFamilyIndex = mContext.GetGraphicsQueueFamily();
 
     return vkCreateCommandPool(mContext.GetDevice(), &poolInfo, nullptr, &mCommandPool) == VK_SUCCESS;
@@ -366,6 +379,7 @@ bool TriangleRenderer::CreateCommandBuffers()
     allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     allocInfo.commandPool = mCommandPool;
     allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+
     allocInfo.commandBufferCount = static_cast<uint32_t>(mCommandBuffers.size());
 
     return vkAllocateCommandBuffers(mContext.GetDevice(), &allocInfo, mCommandBuffers.data()) == VK_SUCCESS;
@@ -477,7 +491,7 @@ bool TriangleRenderer::CompileShaders()
     const char* sdkEnv = std::getenv("VULKAN_SDK");
     if (!sdkEnv)
     {
-        std::cerr << "[HotReload] ERROR: VULKAN_SDK environment variable not set.\n";
+        spdlog::error("[HotReload] VULKAN_SDK environment variable not set.");
         return false;
     }
 
@@ -489,7 +503,7 @@ bool TriangleRenderer::CompileShaders()
     int rc = Helper::Vulkan::RunCommandCaptureOutput(cmdVert, out);
     if (rc != 0) 
     { 
-        std::cerr << "[HotReload] Vertex compile failed:\n" << out << "\n"; 
+        spdlog::error("[HotReload] Vertex compile failed:\n{}", out);
         return false;
     }
 
@@ -498,7 +512,7 @@ bool TriangleRenderer::CompileShaders()
     rc = Helper::Vulkan::RunCommandCaptureOutput(cmdFrag, out);
     if (rc != 0) 
     { 
-        std::cerr << "[HotReload] Fragment compile failed:\n" << out << "\n"; 
+        spdlog::error("[HotReload] Fragment compile failed:\n{}", out);
         return false; 
     }
 
@@ -557,7 +571,7 @@ void TriangleRenderer::ReloadShadersAndPipeline()
     // Recreate pipeline (this will load the new .spv into vertModule/fragModule)
     if (!CreateGraphicsPipeline())
     {
-        std::cerr << "[HotReload] Failed to recreate pipeline after shader compile\n";
+        spdlog::error("[HotReload] Failed to recreate pipeline after shader compile.");
         return;
     }
 

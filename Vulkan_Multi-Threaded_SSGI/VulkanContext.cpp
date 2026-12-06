@@ -3,20 +3,94 @@
 #include <set>
 #include <iostream>
 
+#include <cstring>
+#include <vulkan/vk_enum_string_helper.h>
+#include <spdlog/spdlog.h>
+
+VulkanContext::~VulkanContext()
+{
+    if (mDevice != VK_NULL_HANDLE)
+    {
+        vkDeviceWaitIdle(mDevice);
+
+        if (mRenderPass != VK_NULL_HANDLE)
+        {
+            vkDestroyRenderPass(mDevice, mRenderPass, nullptr);
+        }
+
+        for (VkImageView view : mSwapchainImageViews)
+        {
+            if (view != VK_NULL_HANDLE)
+            {
+                vkDestroyImageView(mDevice, view, nullptr);
+            }
+        }
+
+        if (mSwapChain != VK_NULL_HANDLE)
+        {
+            vkDestroySwapchainKHR(mDevice, mSwapChain, nullptr);
+        }
+
+        vkDestroyDevice(mDevice, nullptr);
+    }
+
+    if (mInstance != VK_NULL_HANDLE)
+    {
+        if (mSurface != VK_NULL_HANDLE)
+        {
+            vkDestroySurfaceKHR(mInstance, mSurface, nullptr);
+        }
+
+        if (mDebugMessenger != VK_NULL_HANDLE)
+        {
+            auto destroyFunc = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+                vkGetInstanceProcAddr(mInstance, "vkDestroyDebugUtilsMessengerEXT"));
+            if (destroyFunc != nullptr)
+            {
+                destroyFunc(mInstance, mDebugMessenger, nullptr);
+            }
+        }
+
+        vkDestroyInstance(mInstance, nullptr);
+    }
+}
+
 bool VulkanContext::Init(Window& _window)
 {
     if (!CreateInstance())
+    {
         return false;
+    }
+
+    if (!SetupDebugMessenger())
+    {
+        return false;
+    }
+
     if (!CreateSurface(_window))
+    {
         return false;
+    }
+
     if (!PickPhysicalDevice())
+    {
         return false;
+    }
     if (!CreateDevice())
+    {
         return false;
+    }
+
     if (!CreateSwapchain())
+    {
         return false;
+    }
+
     if (!CreateRenderPass())
+    {
         return false;
+    }
+
     return true;
 }
 
@@ -64,8 +138,42 @@ bool VulkanContext::CreateBuffer(VkDeviceSize _size,
     return true;
 }
 
+bool VulkanContext::SetupDebugMessenger()
+{
+    if (!mValidationEnabled)
+    {
+        return true;
+    }
+
+    VkDebugUtilsMessengerCreateInfoEXT createInfo{};
+    PopulateDebugMessengerCreateInfo(createInfo);
+
+    auto createFunc = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+        vkGetInstanceProcAddr(mInstance, "vkCreateDebugUtilsMessengerEXT"));
+    if (createFunc == nullptr)
+    {
+        spdlog::error("[Vulkan] vkCreateDebugUtilsMessengerEXT not found.");
+        return false;
+    }
+
+    VkResult result = createFunc(mInstance, &createInfo, nullptr, &mDebugMessenger);
+    if (result != VK_SUCCESS)
+    {
+        spdlog::error("[Vulkan] vkCreateDebugUtilsMessengerEXT failed: {}", string_VkResult(result));
+        return false;
+    }
+
+    return true;
+}
+
 bool VulkanContext::CreateInstance()
 {
+    mValidationEnabled = kEnableValidation && CheckValidationLayerSupport();
+    if (kEnableValidation && !mValidationEnabled)
+    {        
+        spdlog::warn("[Vulkan] Validation layer not found. Continuing without validation.");
+    }
+
     VkApplicationInfo appInfo{};
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     appInfo.pApplicationName = "Vulkan_Multi-Threaded_SSGI";
@@ -73,17 +181,44 @@ bool VulkanContext::CreateInstance()
     appInfo.pEngineName = "Vulkan_Multi-Threaded_SSGI";
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.apiVersion = VK_API_VERSION_1_3;
+    
+    uint32_t glfwExtensionCount = 0;
+    const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
+    if (mValidationEnabled)
+    {
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    }
 
-    uint32_t extensionCount = 0;
-    const char** extensions = glfwGetRequiredInstanceExtensions(&extensionCount);
+    VkDebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
+    PopulateDebugMessengerCreateInfo(debugCreateInfo);
 
     VkInstanceCreateInfo instanceInfo{};
     instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     instanceInfo.pApplicationInfo = &appInfo;
-    instanceInfo.enabledExtensionCount = extensionCount;
-    instanceInfo.ppEnabledExtensionNames = extensions;
+    instanceInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    instanceInfo.ppEnabledExtensionNames = extensions.data();
 
-    return vkCreateInstance(&instanceInfo, nullptr, &mInstance) == VK_SUCCESS;
+    if (mValidationEnabled)
+    {
+        instanceInfo.enabledLayerCount = 1;
+        instanceInfo.ppEnabledLayerNames = &kValidationLayerName;
+        instanceInfo.pNext = &debugCreateInfo;
+    }
+
+    for (const char* ext : extensions)
+    {
+        spdlog::info("[Vulkan] Instance extension: {}", ext);
+    }
+
+    VkResult result = vkCreateInstance(&instanceInfo, nullptr, &mInstance);
+    if (result != VK_SUCCESS)
+    {
+        spdlog::error("[Vulkan] vkCreateInstance failed: {}", string_VkResult(result));
+        return false;
+    }
+
+    return true;
 }
 
 bool VulkanContext::CreateSurface(Window& _window)
@@ -363,3 +498,64 @@ uint32_t VulkanContext::FindMemoryType(uint32_t _typeFilter, VkMemoryPropertyFla
 
     throw std::runtime_error("Failed to find suitable memory type!");
 }
+
+#pragma region Validation Layer Functions and Variables
+
+bool VulkanContext::CheckValidationLayerSupport() const
+{
+    uint32_t layerCount = 0;
+    vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
+    std::vector<VkLayerProperties> layers(layerCount);
+    vkEnumerateInstanceLayerProperties(&layerCount, layers.data());
+
+    for (const auto& layer : layers)
+    {
+        if (std::strcmp(layer.layerName, kValidationLayerName) == 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void VulkanContext::PopulateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreateInfoEXT& _createInfo)
+{
+    _createInfo = {};
+    _createInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+    
+    _createInfo.messageSeverity =
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    
+    _createInfo.messageType =
+        VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    
+    _createInfo.pfnUserCallback = DebugCallback;
+}
+
+VKAPI_ATTR VkBool32 VKAPI_CALL VulkanContext::DebugCallback(
+    VkDebugUtilsMessageSeverityFlagBitsEXT _severity,
+    VkDebugUtilsMessageTypeFlagsEXT _type,
+    const VkDebugUtilsMessengerCallbackDataEXT* _pCallbackData,
+    void* _pUserData)
+{
+    if (_severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+    {
+        spdlog::error("[Vulkan] {}", _pCallbackData->pMessage);
+    }
+    else if (_severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
+    {
+        spdlog::warn("[Vulkan] {}", _pCallbackData->pMessage);
+    }
+    else
+    {
+        spdlog::info("[Vulkan] {}", _pCallbackData->pMessage);
+    }
+
+    return VK_FALSE;
+}
+
+#pragma endregion
