@@ -7,13 +7,17 @@ class VulkanContext
 {
 public:
 	VulkanContext() = default;
+	// Destroys all Vulkan objects in reverse order of creation
 	~VulkanContext();
 	VulkanContext(const VulkanContext&) = delete;
 	VulkanContext& operator=(const VulkanContext&) = delete;
 
+	// Creates everything from instance to render pass
 	bool Init(Window& _window);
+	// Blocks the CPU until the GPU has finished all work
 	void WaitIdle();
 	
+	// Creates a buffer and allocates + binds memory of the requested type
 	bool CreateBuffer(VkDeviceSize _size, 
 		VkBufferUsageFlags _usage,
 		VkMemoryPropertyFlags _properties, 
@@ -37,24 +41,39 @@ public:
 #pragma endregion
 
 private:
-	bool SetupDebugMessenger();
-
 	// Opens the app's connection to vulkan
 	bool CreateInstance();
+	
+	// Created the messenger that sends validation messages to our callback
+	bool SetupDebugMessenger();
+
+	// Creates the surface that connects Vulkan to the GLFW window
 	bool CreateSurface(Window& _window);
+
+	// Chooses the GPU that supports graphics and presenting to the surface
 	bool PickPhysicalDevice();
+
+	// Creates the logical device and gets the graphics and present queues
 	bool CreateDevice();
+	
+	// Creates the swapchain images and one image view per image
 	bool CreateSwapchain();
+	
+	// Describes the color attachment and how it is loaded, stored and transitioned
 	bool CreateRenderPass();
 	
+	// Helper function to find a memory type index that matches the filter and required properties
 	uint32_t FindMemoryType(uint32_t _typeFilter, VkMemoryPropertyFlags _properties);
 	
 #pragma region Validation Layer Functions and Variables
 	
+	// Returns true if VK_LAYER_KHRONOS_validation is installed
 	bool CheckValidationLayerSupport() const;
 	
+	// Fills the messenger settings (severities, types, callback); used for instance pNext and the real messenger
 	static void PopulateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreateInfoEXT& _createInfo);
 	
+	// Called by the validation layer for each message; forwards it to spdlog
 	static VKAPI_ATTR VkBool32 VKAPI_CALL DebugCallback(
 		VkDebugUtilsMessageSeverityFlagBitsEXT _severity,
 		VkDebugUtilsMessageTypeFlagsEXT _type,

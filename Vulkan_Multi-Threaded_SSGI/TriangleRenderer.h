@@ -15,25 +15,35 @@ struct Vertex
 class TriangleRenderer
 {
 public:
+    // Creates the pipeline, framebuffers, commands, vertex buffer and sync objects
     explicit TriangleRenderer(VulkanContext& _context);
+    // Waits for the GPU, then destroys everything this renderer created
     ~TriangleRenderer();
 
+    // Checks for shader changes and hot reloads the pipeline if needed
     void Update();
+    // Acquires an image, records and submits the draw, then presents it
     void DrawFrame();
-private:
-    bool CreateGraphicsPipeline();
-    bool CreateFramebuffers();
-    bool CreateCommandPool();
-    bool CreateCommandBuffers();
-    bool CreateSyncObjects();
-    bool CreateVertexBuffer();
 
+private:
+    // Loads the SPIR-V shaders and builds the pipeline layout and graphics pipeline
+    bool CreateGraphicsPipeline();
+    // Creates one framebuffer per swapchain image view
+    bool CreateFramebuffers();
+    // Creates the command pool of the graphics queue family
+    bool CreateCommandPool();
+    // Uploads the vertices to a device-local buffer through a staging buffer
+    bool CreateVertexBuffer();
+    // Allocates the command buffer used to record each frame
+    bool CreateCommandBuffers();
+    // Creates the image-available and render-finished semaphores and the in-flight fence
+    bool CreateSyncObjects();
+
+    // Compiles the GLSL shaders to SPIR-V with glslangValidator
     bool CompileShaders();
-    
-    // Checks for last write time for shaders. 
-    // Returns true if vert or frag GLSL shaders are modified.
+    // Returns true if the vertex or fragment GLSL file changed since the last reload
     bool CheckShaderTimestamps();
-    
+    // Destroys the old pipeline and shader modules, then builds new ones from the new SPIR-V
     void ReloadShadersAndPipeline();
 
     VulkanContext&                  mContext;

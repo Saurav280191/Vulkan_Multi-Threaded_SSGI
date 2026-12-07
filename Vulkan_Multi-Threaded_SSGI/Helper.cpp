@@ -143,6 +143,5 @@ namespace Helper
                 return vkCreateShaderModule(_device, &createInfo, nullptr, &_outModule) == VK_SUCCESS;
             }
         }
-
     }
 }
