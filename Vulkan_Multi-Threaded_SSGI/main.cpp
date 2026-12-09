@@ -16,6 +16,7 @@ void InitLogging()
 
 	auto logger = std::make_shared<spdlog::logger>(
 		"main", spdlog::sinks_init_list{ consoleSink, fileSink });
+	logger->set_level(spdlog::level::info);
 	logger->flush_on(spdlog::level::warn);
 
 	spdlog::set_default_logger(logger);

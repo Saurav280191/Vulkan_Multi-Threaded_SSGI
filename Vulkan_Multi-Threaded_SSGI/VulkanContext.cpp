@@ -1,6 +1,7 @@
 #include "VulkanContext.h"
 #include <vector>
 #include <set>
+#include <optional>
 #include <iostream>
 
 #include <cstring>
@@ -76,6 +77,7 @@ bool VulkanContext::Init(Window& _window)
     {
         return false;
     }
+
     if (!CreateDevice())
     {
         return false;
@@ -230,8 +232,11 @@ bool VulkanContext::PickPhysicalDevice()
 {
     uint32_t deviceCount = 0;
     vkEnumeratePhysicalDevices(mInstance, &deviceCount, nullptr);
+  
     if (deviceCount == 0)
+    {
         return false;
+    }
 
     std::vector<VkPhysicalDevice> devices(deviceCount);
     vkEnumeratePhysicalDevices(mInstance, &deviceCount, devices.data());
@@ -268,22 +273,53 @@ bool VulkanContext::PickPhysicalDevice()
 
 bool VulkanContext::CreateDevice()
 {
+    // Fetch queueFamilyCount
     uint32_t queueFamilyCount = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(mPhysicalDevice, &queueFamilyCount, nullptr);
+    
+    // Fetch queueFamilies
     std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
     vkGetPhysicalDeviceQueueFamilyProperties(mPhysicalDevice, &queueFamilyCount, queueFamilies.data());
 
-    std::set<uint32_t> uniqueFamilies;
+    // Choose graphics and present families, preferring one family that supports both
+    std::optional<uint32_t> graphicsFamily;
+    std::optional<uint32_t> presentFamily;
     for (uint32_t i = 0; i < queueFamilyCount; ++i)
     {
-        if (queueFamilies[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
-            uniqueFamilies.insert(i);
+        bool hasGraphics = (queueFamilies[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
 
         VkBool32 presentSupported = VK_FALSE;
         vkGetPhysicalDeviceSurfaceSupportKHR(mPhysicalDevice, i, mSurface, &presentSupported);
-        if (presentSupported)
-            uniqueFamilies.insert(i);
+        
+        if (hasGraphics && presentSupported)
+        {
+            graphicsFamily = i;
+            presentFamily = i;
+            break;
+        }
+
+        if (hasGraphics && !graphicsFamily.has_value())
+        {
+            graphicsFamily = i;
+        }
+
+        if (presentSupported && !presentFamily.has_value())
+        {
+            presentFamily = i;
+        }
     }
+
+    if (!graphicsFamily.has_value() || !presentFamily.has_value())
+    {
+        spdlog::error("[Vulkan] No graphics or present queue family found.");
+        return false;
+    }
+
+    mGraphicsQueueFamily = graphicsFamily.value();
+    mPresentQueueFamily = presentFamily.value();
+    
+    // One queue per unique family; graphics and present are often the same family
+    std::set<uint32_t> uniqueFamilies = { mGraphicsQueueFamily, mPresentQueueFamily };
 
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     float priority = 1.0f;
@@ -297,27 +333,8 @@ bool VulkanContext::CreateDevice()
         queueCreateInfos.push_back(queueInfo);
     }
 
-    for (uint32_t i = 0; i < queueFamilyCount; ++i)
-    {
-        if (queueFamilies[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
-        {
-            mGraphicsQueueFamily = i;
-            break;
-        }
-    }
-
-    for (uint32_t i = 0; i < queueFamilyCount; ++i)
-    {
-        VkBool32 presentSupported = VK_FALSE;
-        vkGetPhysicalDeviceSurfaceSupportKHR(mPhysicalDevice, i, mSurface, &presentSupported);
-        if (presentSupported)
-        {
-            mPresentQueueFamily = i;
-            break;
-        }
-    }
-
     const std::vector<const char*> deviceExtensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+
     VkDeviceCreateInfo deviceInfo{};
     deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     deviceInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
@@ -325,11 +342,16 @@ bool VulkanContext::CreateDevice()
     deviceInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
     deviceInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
-    if (vkCreateDevice(mPhysicalDevice, &deviceInfo, nullptr, &mDevice) != VK_SUCCESS)
+    VkResult result = vkCreateDevice(mPhysicalDevice, &deviceInfo, nullptr, &mDevice);
+    if (result != VK_SUCCESS)
+    {
+        spdlog::error("[Vulkan] vkCreateDevice failed: {}", string_VkResult(result));
         return false;
+    }
 
     vkGetDeviceQueue(mDevice, mGraphicsQueueFamily, 0, &mGraphicsQueue);
     vkGetDeviceQueue(mDevice, mPresentQueueFamily, 0, &mPresentQueue);
+
     return true;
 }
 
@@ -525,6 +547,8 @@ void VulkanContext::PopulateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreate
     _createInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
     
     _createInfo.messageSeverity =
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT |
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT |
         VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
         VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
     
@@ -542,17 +566,28 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanContext::DebugCallback(
     const VkDebugUtilsMessengerCallbackDataEXT* _pCallbackData,
     void* _pUserData)
 {
-    if (_severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+    switch (_severity)
     {
-        spdlog::error("[Vulkan] {}", _pCallbackData->pMessage);
-    }
-    else if (_severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
-    {
-        spdlog::warn("[Vulkan] {}", _pCallbackData->pMessage);
-    }
-    else
-    {
-        spdlog::info("[Vulkan] {}", _pCallbackData->pMessage);
+        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT:
+        {
+            spdlog::error("[Vulkan] {}", _pCallbackData->pMessage);
+            break;
+        }
+        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT:
+        {
+            spdlog::warn("[Vulkan] {}", _pCallbackData->pMessage);
+            break;
+        }
+        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT:
+        {
+            spdlog::debug("[Vulkan] {}", _pCallbackData->pMessage);
+            break;
+        }
+        default:
+        {
+            spdlog::trace("[Vulkan] {}", _pCallbackData->pMessage);
+            break;
+        }
     }
 
     return VK_FALSE;
