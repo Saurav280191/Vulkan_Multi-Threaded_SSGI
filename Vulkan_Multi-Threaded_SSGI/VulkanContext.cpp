@@ -1,7 +1,6 @@
 #include "VulkanContext.h"
 #include <vector>
 #include <set>
-#include <optional>
 #include <iostream>
 
 #include <cstring>
@@ -228,96 +227,168 @@ bool VulkanContext::CreateSurface(Window& _window)
     return glfwCreateWindowSurface(mInstance, _window.GetHandle(), nullptr, &mSurface) == VK_SUCCESS;
 }
 
+QueueFamilyIndices VulkanContext::FindQueueFamilies(VkPhysicalDevice _device) const
+{
+    QueueFamilyIndices indices;
+
+    // Fetch queueFamilyCount
+    uint32_t queueFamilyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(_device, &queueFamilyCount, nullptr);
+
+    // Fetch all the queueFamilyProperties
+    std::vector<VkQueueFamilyProperties> queueFamilyProperties(queueFamilyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(_device, &queueFamilyCount, queueFamilyProperties.data());
+
+    for (uint32_t i = 0; i < queueFamilyCount; ++i)
+    {
+        bool hasGraphics = (queueFamilyProperties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
+        
+        VkBool32 presentSupported = VK_FALSE;
+        vkGetPhysicalDeviceSurfaceSupportKHR(_device, i, mSurface, &presentSupported);
+
+        // Best case: one family does both, so stop searching
+        if (hasGraphics && presentSupported)
+        {
+            indices.graphics = i;
+            indices.present = i;
+            break;
+        }
+
+        // Otherwise remember the first family for each role as a fallback
+        if (hasGraphics && !indices.graphics.has_value())
+        {
+            indices.graphics = i;
+        }
+
+        if (presentSupported && !indices.present.has_value())
+        {
+            indices.present = i;
+        }
+    }
+
+    return indices;
+}
+
+bool VulkanContext::IsDeviceSuitable(VkPhysicalDevice _device) const
+{
+    QueueFamilyIndices indices = FindQueueFamilies(_device);
+    if (!indices.IsComplete())
+    {
+        return false;
+    }
+
+    if (!CheckDeviceExtensionSupport(_device))
+    {
+        return false;
+    }
+
+    uint32_t formatCount = 0;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(_device, mSurface, &formatCount, nullptr);
+
+    uint32_t presentModeCount = 0;
+    vkGetPhysicalDeviceSurfacePresentModesKHR(_device, mSurface, &presentModeCount, nullptr);
+
+    return formatCount > 0 && presentModeCount > 0;
+}
+
+bool VulkanContext::CheckDeviceExtensionSupport(VkPhysicalDevice _device) const
+{
+    uint32_t extensionCount = 0;
+    vkEnumerateDeviceExtensionProperties(_device, nullptr, &extensionCount, nullptr);
+
+    std::vector<VkExtensionProperties> availableExtensions(extensionCount);
+    vkEnumerateDeviceExtensionProperties(_device, nullptr, &extensionCount, availableExtensions.data());
+
+    for (const char* required : kDeviceExtensions)
+    {
+        bool found = false;
+        for (const VkExtensionProperties& available : availableExtensions)
+        {
+            if (std::strcmp(required, available.extensionName) == 0)
+            {
+                found = true;
+                break;
+            }
+        }
+
+        if (!found)
+        {
+            spdlog::warn("[Vulkan] Device extension missing: {}", required);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool VulkanContext::PickPhysicalDevice()
 {
+    // Fetch GPU devices count
     uint32_t deviceCount = 0;
     vkEnumeratePhysicalDevices(mInstance, &deviceCount, nullptr);
   
     if (deviceCount == 0)
     {
+        spdlog::error("[Vulkan] No GPU with Vulkan support found.");
         return false;
     }
 
+    // Fetch GPU devices
     std::vector<VkPhysicalDevice> devices(deviceCount);
     vkEnumeratePhysicalDevices(mInstance, &deviceCount, devices.data());
 
-    for (auto device : devices)
+    VkPhysicalDevice chosenDevice = VK_NULL_HANDLE;
+
+    // Prefer a suitable discrete GPU, otherwise any suitable GPU
+    for (VkPhysicalDevice  device : devices)
     {
-        uint32_t queueFamilyCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, nullptr);
-        std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, queueFamilies.data());
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(device, &properties);
 
-        bool hasGraphicsQueue = false;
-        bool hasPresentSupport = false;
-        for (uint32_t i = 0; i < queueFamilyCount; ++i)
+        bool suitable = IsDeviceSuitable(device);
+        spdlog::info("[Vulkan] GPU: {} ({}){}",
+            properties.deviceName,
+            string_VkPhysicalDeviceType(properties.deviceType),
+            suitable ? "" : " - not suitable");
+
+        if (!suitable)
         {
-            if (queueFamilies[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
-                hasGraphicsQueue = true;
-
-            VkBool32 presentSupported = VK_FALSE;
-            vkGetPhysicalDeviceSurfaceSupportKHR(device, i, mSurface, &presentSupported);
-            if (presentSupported)
-                hasPresentSupport = true;
+            continue;
         }
 
-        if (hasGraphicsQueue && hasPresentSupport)
+        if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
         {
-            mPhysicalDevice = device;
-            return true;
-        }
-    }
-
-    return false;
-}
-
-bool VulkanContext::CreateDevice()
-{
-    // Fetch queueFamilyCount
-    uint32_t queueFamilyCount = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(mPhysicalDevice, &queueFamilyCount, nullptr);
-    
-    // Fetch queueFamilies
-    std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
-    vkGetPhysicalDeviceQueueFamilyProperties(mPhysicalDevice, &queueFamilyCount, queueFamilies.data());
-
-    // Choose graphics and present families, preferring one family that supports both
-    std::optional<uint32_t> graphicsFamily;
-    std::optional<uint32_t> presentFamily;
-    for (uint32_t i = 0; i < queueFamilyCount; ++i)
-    {
-        bool hasGraphics = (queueFamilies[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
-
-        VkBool32 presentSupported = VK_FALSE;
-        vkGetPhysicalDeviceSurfaceSupportKHR(mPhysicalDevice, i, mSurface, &presentSupported);
-        
-        if (hasGraphics && presentSupported)
-        {
-            graphicsFamily = i;
-            presentFamily = i;
+            chosenDevice = device;
             break;
         }
 
-        if (hasGraphics && !graphicsFamily.has_value())
+        if (chosenDevice == VK_NULL_HANDLE)
         {
-            graphicsFamily = i;
-        }
-
-        if (presentSupported && !presentFamily.has_value())
-        {
-            presentFamily = i;
+            chosenDevice = device;
         }
     }
 
-    if (!graphicsFamily.has_value() || !presentFamily.has_value())
+    if (chosenDevice == VK_NULL_HANDLE)
     {
-        spdlog::error("[Vulkan] No graphics or present queue family found.");
+        spdlog::error("[Vulkan] No suitable GPU found.");
         return false;
     }
 
-    mGraphicsQueueFamily = graphicsFamily.value();
-    mPresentQueueFamily = presentFamily.value();
-    
+    mPhysicalDevice = chosenDevice;
+
+    QueueFamilyIndices indices = FindQueueFamilies(mPhysicalDevice);
+    mGraphicsQueueFamily = indices.graphics.value();
+    mPresentQueueFamily = indices.present.value();
+
+    VkPhysicalDeviceProperties chosenProperties{};
+    vkGetPhysicalDeviceProperties(mPhysicalDevice, &chosenProperties);
+    spdlog::info("[Vulkan] Selected GPU: {}", chosenProperties.deviceName);
+
+    return true;
+}
+
+bool VulkanContext::CreateDevice()
+{ 
     // One queue per unique family; graphics and present are often the same family
     std::set<uint32_t> uniqueFamilies = { mGraphicsQueueFamily, mPresentQueueFamily };
 
@@ -333,14 +404,12 @@ bool VulkanContext::CreateDevice()
         queueCreateInfos.push_back(queueInfo);
     }
 
-    const std::vector<const char*> deviceExtensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
-
     VkDeviceCreateInfo deviceInfo{};
     deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     deviceInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
     deviceInfo.pQueueCreateInfos = queueCreateInfos.data();
-    deviceInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
-    deviceInfo.ppEnabledExtensionNames = deviceExtensions.data();
+    deviceInfo.enabledExtensionCount = static_cast<uint32_t>(kDeviceExtensions.size());
+    deviceInfo.ppEnabledExtensionNames = kDeviceExtensions.data();
 
     VkResult result = vkCreateDevice(mPhysicalDevice, &deviceInfo, nullptr, &mDevice);
     if (result != VK_SUCCESS)

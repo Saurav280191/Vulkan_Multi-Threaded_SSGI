@@ -2,6 +2,18 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 #include "Window.h"
+#include <optional>
+
+struct QueueFamilyIndices
+{
+	std::optional<uint32_t> graphics;
+	std::optional<uint32_t> present;
+
+	bool IsComplete() const
+	{
+		return graphics.has_value() && present.has_value();
+	}
+};
 
 class VulkanContext
 {
@@ -50,6 +62,15 @@ private:
 	// Creates the surface that connects Vulkan to the GLFW window
 	bool CreateSurface(Window& _window);
 
+	// Picks graphics and present families for a GPU, preferring one family for both
+	QueueFamilyIndices FindQueueFamilies(VkPhysicalDevice _device) const;
+
+	// Returns true if the GPU has the queue families, extensions and swapchain support we need
+	bool IsDeviceSuitable(VkPhysicalDevice _device) const;
+
+	// Returns true if the GPU supports every extension in kDeviceExtensions
+	bool CheckDeviceExtensionSupport(VkPhysicalDevice _device) const;
+
 	// Chooses the GPU that supports graphics and presenting to the surface
 	bool PickPhysicalDevice();
 
@@ -89,8 +110,10 @@ private:
 
 	bool mValidationEnabled = false;
 	VkDebugUtilsMessengerEXT mDebugMessenger = VK_NULL_HANDLE;
-
 #pragma endregion
+	
+	inline static const std::vector<const char*> kDeviceExtensions = { 
+		VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 
 	VkInstance mInstance = VK_NULL_HANDLE;
 	VkPhysicalDevice mPhysicalDevice = VK_NULL_HANDLE;
@@ -106,5 +129,6 @@ private:
 	std::vector<VkImageView> mSwapchainImageViews;
 	uint32_t mGraphicsQueueFamily = 0;
 	uint32_t mPresentQueueFamily = 0;
+
 };
 
