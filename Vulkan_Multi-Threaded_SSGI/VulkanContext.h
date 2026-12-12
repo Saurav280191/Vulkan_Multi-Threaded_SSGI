@@ -75,6 +75,7 @@ private:
 	bool PickPhysicalDevice();
 
 	// Creates the logical device and gets the graphics and present queues
+	// The logical device is our app's configured connection to the GPU
 	bool CreateDevice();
 	
 	// Creates the swapchain images and one image view per image

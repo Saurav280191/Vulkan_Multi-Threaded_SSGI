@@ -356,6 +356,7 @@ bool VulkanContext::PickPhysicalDevice()
             continue;
         }
 
+        // Prefer a discrete GPU; integrated, virtual or CPU devices are only fallbacks
         if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
         {
             chosenDevice = device;
@@ -394,12 +395,14 @@ bool VulkanContext::CreateDevice()
 
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     float priority = 1.0f;
+    
     for (uint32_t family : uniqueFamilies)
     {
         VkDeviceQueueCreateInfo queueInfo{};
         queueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         queueInfo.queueFamilyIndex = family;
-        queueInfo.queueCount = 1;
+        queueInfo.queueCount = 1;   // One queue is enough for now. 
+                                    // Can be extended to take advantage of parallelism later.
         queueInfo.pQueuePriorities = &priority;
         queueCreateInfos.push_back(queueInfo);
     }
@@ -426,19 +429,18 @@ bool VulkanContext::CreateDevice()
 
 bool VulkanContext::CreateSwapchain()
 {
+    // Fetch the surface's capabilities: image count limits, current size, transform
     VkSurfaceCapabilitiesKHR capabilities{};
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(mPhysicalDevice, mSurface, &capabilities);
 
+    // Fetch surface format count
     uint32_t formatCount = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(mPhysicalDevice, mSurface, &formatCount, nullptr);
+    // Fetch all the surface formats
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
     vkGetPhysicalDeviceSurfaceFormatsKHR(mPhysicalDevice, mSurface, &formatCount, formats.data());
-
-    uint32_t presentModeCount = 0;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDevice, mSurface, &presentModeCount, nullptr);
-    std::vector<VkPresentModeKHR> presentModes(presentModeCount);
-    vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDevice, mSurface, &presentModeCount, presentModes.data());
-
+    
+    // Prefer 8-bit BGRA with sRGB encoding (SDR) so colors are gamma-correct on screen
     VkSurfaceFormatKHR surfaceFormat = formats[0];
     for (const auto& format : formats)
     {
@@ -448,6 +450,13 @@ bool VulkanContext::CreateSwapchain()
             break;
         }
     }
+
+    // Fetch present mode count
+    uint32_t presentModeCount = 0;
+    vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDevice, mSurface, &presentModeCount, nullptr);
+    // Fetch all the present modes
+    std::vector<VkPresentModeKHR> presentModes(presentModeCount);
+    vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDevice, mSurface, &presentModeCount, presentModes.data());
 
     VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
     for (const auto& mode : presentModes)
@@ -468,7 +477,9 @@ bool VulkanContext::CreateSwapchain()
 
     uint32_t imageCount = capabilities.minImageCount + 1;
     if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount)
+    {
         imageCount = capabilities.maxImageCount;
+    }
 
     VkSwapchainCreateInfoKHR createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
@@ -498,7 +509,9 @@ bool VulkanContext::CreateSwapchain()
     }
 
     if (vkCreateSwapchainKHR(mDevice, &createInfo, nullptr, &mSwapChain) != VK_SUCCESS)
+    {
         return false;
+    }
 
     vkGetSwapchainImagesKHR(mDevice, mSwapChain, &imageCount, nullptr);
     mSwapchainImages.resize(imageCount);
@@ -526,7 +539,9 @@ bool VulkanContext::CreateSwapchain()
         viewInfo.subresourceRange.layerCount = 1;
 
         if (vkCreateImageView(mDevice, &viewInfo, nullptr, &mSwapchainImageViews[i]) != VK_SUCCESS)
+        {
             return false;
+        }
     }
 
     return true;
